@@ -14,6 +14,7 @@ Visual style:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 import win32api
 import win32con
@@ -28,6 +29,9 @@ from src.platform.system_info import get_work_area
 from src.platform.window_manager import is_elevated, is_fullscreen, move_window
 
 log = logging.getLogger(__name__)
+
+# Callback type for snap notifications
+SnapCallback = Callable[[str, str, str], None]  # (title, zone_name, detail)
 
 # Visual constants
 _BG_COLOR = QColor(20, 20, 30, 178)
@@ -65,6 +69,7 @@ class ZoneOverlay(QWidget):
         self._snap_active: bool = False
         self._drag_hwnd: int = 0
         self._work_area: Rect = get_work_area()
+        self._on_snap: SnapCallback | None = None
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -109,6 +114,15 @@ class ZoneOverlay(QWidget):
             self.hide_overlay()
         else:
             self.show_overlay()
+
+    def set_snap_callback(self, callback: SnapCallback) -> None:
+        """Set a callback invoked after each snap attempt.
+
+        Args:
+            callback: Called with (window_title, zone_name, detail).
+                      detail is "" on success, or a warning message.
+        """
+        self._on_snap = callback
 
     def update_layout(self, layout: Layout) -> None:
         """Switch to a different layout and redraw zones.
@@ -219,22 +233,26 @@ class ZoneOverlay(QWidget):
         """Move and resize a window to fill the given zone.
 
         Skips fullscreen and elevated windows with appropriate logging.
+        Invokes the snap callback with result details.
 
         Args:
             hwnd: Win32 window handle of the window to snap.
             zone: Target zone to snap the window into.
         """
         try:
+            title = win32gui.GetWindowText(hwnd) or "Unknown"
+
             if is_fullscreen(hwnd):
                 log.debug("Skipping fullscreen window %s", hwnd)
                 return
+
             if is_elevated(hwnd):
-                title = win32gui.GetWindowText(hwnd) or "Unknown"
                 log.warning("Cannot snap '%s' — running as administrator", title)
+                if self._on_snap:
+                    self._on_snap(title, zone.name, "Running as administrator")
                 return
 
             actual = move_window(hwnd, zone.rect)
-            title = win32gui.GetWindowText(hwnd) or "Unknown"
             log.info(
                 "Snapped '%s' to zone '%s' (%dx%d)",
                 title,
@@ -242,5 +260,17 @@ class ZoneOverlay(QWidget):
                 actual.width,
                 actual.height,
             )
+
+            # Check for min-size constraints
+            detail = ""
+            if (
+                abs(actual.width - zone.rect.width) > 10
+                or abs(actual.height - zone.rect.height) > 10
+            ):
+                detail = f"Constrained to {actual.width}x{actual.height}"
+
+            if self._on_snap:
+                self._on_snap(title, zone.name, detail)
+
         except Exception:
             log.exception("Failed to snap window %s to zone '%s'", hwnd, zone.name)

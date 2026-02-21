@@ -30,7 +30,7 @@ import logging
 import signal
 
 from PySide6.QtCore import QAbstractNativeEventFilter
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from src.core.models import Config, Layout
 from src.persistence.config_store import load_config, save_config
@@ -50,6 +50,23 @@ from src.ui.tray import SystemTray
 log = logging.getLogger(__name__)
 
 _WM_HOTKEY = 0x0312
+_MUTEX_NAME = "ZoneSnap_SingleInstance"
+_ERROR_ALREADY_EXISTS = 183
+
+
+def _acquire_single_instance_mutex() -> int | None:
+    """Try to create a named mutex to prevent multiple instances.
+
+    Returns:
+        The mutex handle on success, or None if another instance is running.
+    """
+    handle = ctypes.windll.kernel32.CreateMutexW(None, False, _MUTEX_NAME)
+    if not handle:
+        return None
+    if ctypes.windll.kernel32.GetLastError() == _ERROR_ALREADY_EXISTS:
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return None
+    return handle
 
 
 class _HotkeyFilter(QAbstractNativeEventFilter):
@@ -84,6 +101,7 @@ class _App:
 
         # Overlay
         self._overlay = ZoneOverlay(self._active_layout)
+        self._overlay.set_snap_callback(self._on_snap)
 
         # System tray
         self._tray = SystemTray(
@@ -102,6 +120,11 @@ class _App:
         # Native event filter
         self._hotkey_filter = _HotkeyFilter(self._overlay)
         qt_app.installNativeEventFilter(self._hotkey_filter)
+
+        # Monitor resolution changes
+        screen = qt_app.primaryScreen()
+        if screen:
+            screen.geometryChanged.connect(self._on_resolution_changed)
 
         log.info("ZoneSnap started — press %s to toggle overlay", self._config.hotkey)
 
@@ -137,6 +160,13 @@ class _App:
         """Toggle overlay visibility."""
         self._overlay.toggle()
 
+    def _on_snap(self, title: str, zone_name: str, detail: str) -> None:
+        """Handle snap result notification."""
+        if detail:
+            self._tray.show_message("ZoneSnap", f"'{title}' → {zone_name} ({detail})")
+        else:
+            self._tray.show_message("ZoneSnap", f"'{title}' → {zone_name}")
+
     def _switch_layout(self, name: str) -> None:
         """Switch to a different layout by name."""
         self._active_layout = self._find_layout(name)
@@ -144,6 +174,7 @@ class _App:
         self._config.active_layout = name
         save_config(self._config)
         self._update_tray_layouts()
+        self._tray.show_message("ZoneSnap", f"Layout: {name}")
         log.info("Switched to layout '%s'", name)
 
     def _open_editor(self) -> None:
@@ -191,6 +222,16 @@ class _App:
 
         log.info("Settings saved")
 
+    def _on_resolution_changed(self) -> None:
+        """Handle screen resolution change — hide overlay and notify user."""
+        log.warning("Screen resolution changed, hiding overlay")
+        if self._overlay.isVisible():
+            self._overlay.hide_overlay()
+        self._tray.show_message(
+            "ZoneSnap",
+            "Screen resolution changed. Layouts may need re-editing.",
+        )
+
     def _quit(self) -> None:
         """Quit the application."""
         unregister_hotkey(0, HOTKEY_OVERLAY_TOGGLE)
@@ -214,6 +255,17 @@ def main() -> None:
     # Allow Ctrl+C in terminal to exit the Qt event loop
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
+    # Single-instance check
+    mutex_handle = _acquire_single_instance_mutex()
+    if mutex_handle is None:
+        qt_app = QApplication(sys.argv)
+        QMessageBox.warning(
+            None,
+            "ZoneSnap",
+            "ZoneSnap is already running.\n\nCheck the system tray for the existing instance.",
+        )
+        sys.exit(1)
+
     qt_app = QApplication(sys.argv)
     qt_app.setQuitOnLastWindowClosed(False)
 
@@ -221,6 +273,7 @@ def main() -> None:
 
     ret = qt_app.exec()
     app.cleanup()
+    ctypes.windll.kernel32.CloseHandle(mutex_handle)
     sys.exit(ret)
 
 
