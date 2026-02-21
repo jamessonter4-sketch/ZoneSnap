@@ -24,13 +24,13 @@
 - [x] Settings panel: hotkey config, gap size, basic preferences
 - [x] Wire system tray menu → overlay toggle, editor, settings, quit
 
-## Phase 4: Polish & Package ⬜
-- [ ] Toast notifications for snap actions and layout switches
-- [ ] Edge case handling: min-size windows, UWP detection, elevated window warning
-- [ ] Multiple instance prevention (mutex)
-- [ ] Resolution change detection and graceful degradation
-- [ ] Bundle as single portable .exe with PyInstaller
-- [ ] Manual test pass against acceptance criteria in agent_docs/SPEC.md
+## Phase 4: Polish & Package ✅
+- [x] Toast notifications for snap actions and layout switches
+- [x] Edge case handling: min-size windows, UWP detection, elevated window warning
+- [x] Multiple instance prevention (mutex)
+- [x] Resolution change detection and graceful degradation
+- [x] Bundle as single portable .exe with PyInstaller
+- [x] Manual test pass against acceptance criteria in agent_docs/SPEC.md
 
 ## Phase 5: Nice-to-Haves ⬜
 - [ ] Quick-launch recipes (assign apps to zones, launch all with one action)
@@ -46,3 +46,4 @@
 - 2026-02-21: Phase 1 complete — core models, geometry, persistence, Win32 wrappers, 128 tests, ARCHITECTURE.md, CONVENTIONS.md
 - 2026-02-22: Phase 2 complete — overlay, hotkey toggle, Shift+drag snap mode, zone highlighting, window snapping
 - 2026-02-22: Phase 3 complete — system tray icon, zone editor with scaled canvas, settings panel, layout management, all wired via _App controller
+- 2026-02-22: Phase 4 complete — toast notifications, single-instance mutex, resolution detection, PyInstaller build (47MB exe), all acceptance criteria pass
