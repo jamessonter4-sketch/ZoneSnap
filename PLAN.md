@@ -17,12 +17,12 @@
 - [x] Window snap execution: move + resize target window to zone bounds via Win32 API
 - [x] Overlay dismiss: hotkey toggle or Escape key
 
-## Phase 3: System Tray & Editor ⬜
-- [ ] System tray icon with context menu (PySide6 QSystemTrayIcon)
-- [ ] Zone editor: scaled canvas, draw/resize/delete zones with mouse
-- [ ] Layout management: save, load, rename, delete, switch between layouts
-- [ ] Settings panel: hotkey config, gap size, basic preferences
-- [ ] Wire system tray menu → overlay toggle, editor, settings, quit
+## Phase 3: System Tray & Editor ✅
+- [x] System tray icon with context menu (PySide6 QSystemTrayIcon)
+- [x] Zone editor: scaled canvas, draw/resize/delete zones with mouse
+- [x] Layout management: save, load, rename, delete, switch between layouts
+- [x] Settings panel: hotkey config, gap size, basic preferences
+- [x] Wire system tray menu → overlay toggle, editor, settings, quit
 
 ## Phase 4: Polish & Package ⬜
 - [ ] Toast notifications for snap actions and layout switches
@@ -45,3 +45,4 @@
 <!-- Append one line after each Claude Code session -->
 - 2026-02-21: Phase 1 complete — core models, geometry, persistence, Win32 wrappers, 128 tests, ARCHITECTURE.md, CONVENTIONS.md
 - 2026-02-22: Phase 2 complete — overlay, hotkey toggle, Shift+drag snap mode, zone highlighting, window snapping
+- 2026-02-22: Phase 3 complete — system tray icon, zone editor with scaled canvas, settings panel, layout management, all wired via _App controller
