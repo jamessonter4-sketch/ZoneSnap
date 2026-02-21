@@ -9,13 +9,13 @@
 - [x] Unit tests for zone geometry (hit-test, overlap detection, boundary validation)
 - [x] Unit tests for config parsing (valid, malformed, missing fields, defaults)
 
-## Phase 2: Core Snapping ⬜
-- [ ] Global hotkey registration (Ctrl+Alt+Z) via Win32 RegisterHotKey
-- [ ] Zone overlay window: translucent, topmost, dark theme, shows zone boundaries + labels
-- [ ] Modifier key detection: Shift held during drag activates snap mode
-- [ ] Cursor tracking during drag → zone hit-test → highlight target zone
-- [ ] Window snap execution: move + resize target window to zone bounds via Win32 API
-- [ ] Overlay dismiss: hotkey toggle or Escape key
+## Phase 2: Core Snapping ✅
+- [x] Global hotkey registration (Ctrl+Alt+Z) via Win32 RegisterHotKey
+- [x] Zone overlay window: translucent, topmost, dark theme, shows zone boundaries + labels
+- [x] Modifier key detection: Shift held during drag activates snap mode
+- [x] Cursor tracking during drag → zone hit-test → highlight target zone
+- [x] Window snap execution: move + resize target window to zone bounds via Win32 API
+- [x] Overlay dismiss: hotkey toggle or Escape key
 
 ## Phase 3: System Tray & Editor ⬜
 - [ ] System tray icon with context menu (PySide6 QSystemTrayIcon)
@@ -44,3 +44,4 @@
 ## Session Log
 <!-- Append one line after each Claude Code session -->
 - 2026-02-21: Phase 1 complete — core models, geometry, persistence, Win32 wrappers, 128 tests, ARCHITECTURE.md, CONVENTIONS.md
+- 2026-02-22: Phase 2 complete — overlay, hotkey toggle, Shift+drag snap mode, zone highlighting, window snapping
