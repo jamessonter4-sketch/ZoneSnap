@@ -44,6 +44,35 @@ Private helpers `_str_field` (`config_store.py:27`) and `_int_field` (`config_st
 `src/platform/window_manager.py:144` — `get_extended_frame_bounds` tries the DWM call, falls back to `get_window_rect()` on failure.
 `src/platform/window_manager.py:174` — `move_window` logs a debug message when a window has min-size constraints but does not raise or retry.
 
+### 4. UI layer: catch broadly, log, never crash
+`src/ui/overlay.py:227` — `_snap_window` wraps the entire operation in `try/except Exception`, logs via `log.exception`, and never re-raises. The overlay must remain functional even if a single snap fails.
+
+## Qt / PySide6 Integration
+
+### Method overrides
+Qt methods are camelCase (`paintEvent`, `nativeEventFilter`). Suppress ruff N802 with an inline comment:
+```python
+def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802
+```
+
+### Click-through overlays
+Set `WS_EX_TRANSPARENT | WS_EX_LAYERED` via `win32gui.SetWindowLong` **after** `self.show()`. Qt may reset extended styles during show, so apply the style post-show.
+
+**Authoritative example:** `src/ui/overlay.py:163` — `_apply_click_through` shows the pattern.
+
+### Input polling instead of Qt events
+When a widget is `WS_EX_TRANSPARENT`, it receives no mouse or keyboard events. Use a `QTimer` with `GetAsyncKeyState` / `GetCursorPos` for input detection.
+
+**Authoritative example:** `src/ui/overlay.py:175` — `_poll_cursor` polls at ~60 fps for Shift, LButton, Escape, and cursor position.
+
+### Native event filter for global hotkeys
+Register hotkeys with `RegisterHotKey(hwnd=0)` (thread message queue). Catch `WM_HOTKEY` in a `QAbstractNativeEventFilter` installed on `QApplication`. Access the Win32 `MSG` struct via `ctypes.wintypes.MSG.from_address(int(message))`.
+
+**Authoritative example:** `src/main.py:49` — `_HotkeyFilter` shows the pattern.
+
+### sys.path fix for direct execution
+`src/main.py` uses `# ruff: noqa: E402` and inserts the project root into `sys.path` before third-party/local imports. This is the **only** file that should need this pattern — all other modules are imported normally.
+
 ## Docstrings
 
 Google-style with `Args:` and `Returns:` sections. One-line summary, blank line, then detail. Only on public functions — private helpers get a one-liner.
