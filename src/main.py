@@ -5,9 +5,10 @@ Bootstraps the application:
 1. Create QApplication
 2. Load config and layouts from disk
 3. Create overlay (hidden)
-4. Register global hotkey (Ctrl+Alt+Z)
-5. Install native event filter for WM_HOTKEY
-6. Enter Qt event loop
+4. Create system tray icon with context menu
+5. Register global hotkey (Ctrl+Alt+Z)
+6. Install native event filter for WM_HOTKEY
+7. Enter Qt event loop
 
 Usage:
     python src/main.py
@@ -31,15 +32,20 @@ import signal
 from PySide6.QtCore import QAbstractNativeEventFilter
 from PySide6.QtWidgets import QApplication
 
-from src.persistence.config_store import load_config
-from src.persistence.layout_store import load_layouts
+from src.core.models import Config, Layout
+from src.persistence.config_store import load_config, save_config
+from src.persistence.layout_store import load_layouts, save_layouts
 from src.platform.hotkeys import (
     HOTKEY_OVERLAY_TOGGLE,
     parse_hotkey_string,
     register_hotkey,
     unregister_hotkey,
 )
+from src.platform.system_info import get_work_area
+from src.ui.editor import ZoneEditor
 from src.ui.overlay import ZoneOverlay
+from src.ui.settings import SettingsPanel
+from src.ui.tray import SystemTray
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +73,134 @@ class _HotkeyFilter(QAbstractNativeEventFilter):
         return (False, 0)
 
 
+class _App:
+    """Application controller wiring all components together."""
+
+    def __init__(self, qt_app: QApplication) -> None:
+        self._qt_app = qt_app
+        self._config = load_config()
+        self._layouts = load_layouts()
+        self._active_layout = self._find_layout(self._config.active_layout)
+
+        # Overlay
+        self._overlay = ZoneOverlay(self._active_layout)
+
+        # System tray
+        self._tray = SystemTray(
+            parent=self._overlay,
+            on_toggle_overlay=self._toggle_overlay,
+            on_open_editor=self._open_editor,
+            on_open_settings=self._open_settings,
+            on_switch_layout=self._switch_layout,
+            on_quit=self._quit,
+        )
+        self._update_tray_layouts()
+
+        # Hotkey
+        self._register_hotkey(self._config.hotkey)
+
+        # Native event filter
+        self._hotkey_filter = _HotkeyFilter(self._overlay)
+        qt_app.installNativeEventFilter(self._hotkey_filter)
+
+        log.info("ZoneSnap started — press %s to toggle overlay", self._config.hotkey)
+
+    def _find_layout(self, name: str) -> Layout:
+        """Find a layout by name, falling back to the first layout."""
+        return next(
+            (lay for lay in self._layouts if lay.name == name),
+            self._layouts[0],
+        )
+
+    def _update_tray_layouts(self) -> None:
+        """Refresh the tray layout submenu."""
+        names = [lay.name for lay in self._layouts]
+        self._tray.update_layout_menu(names, self._active_layout.name)
+
+    def _register_hotkey(self, hotkey_str: str) -> None:
+        """Parse and register the global hotkey."""
+        try:
+            mods, vk = parse_hotkey_string(hotkey_str)
+        except ValueError:
+            log.error("Invalid hotkey '%s', falling back to Ctrl+Alt+Z", hotkey_str)
+            mods, vk = parse_hotkey_string("Ctrl+Alt+Z")
+
+        if not register_hotkey(0, HOTKEY_OVERLAY_TOGGLE, mods, vk):
+            log.error(
+                "Could not register hotkey %s — may be in use by another app",
+                hotkey_str,
+            )
+
+    # -- Actions --------------------------------------------------------------
+
+    def _toggle_overlay(self) -> None:
+        """Toggle overlay visibility."""
+        self._overlay.toggle()
+
+    def _switch_layout(self, name: str) -> None:
+        """Switch to a different layout by name."""
+        self._active_layout = self._find_layout(name)
+        self._overlay.update_layout(self._active_layout)
+        self._config.active_layout = name
+        save_config(self._config)
+        self._update_tray_layouts()
+        log.info("Switched to layout '%s'", name)
+
+    def _open_editor(self) -> None:
+        """Open the zone editor dialog."""
+        work = get_work_area()
+        editor = ZoneEditor(
+            layouts=self._layouts,
+            active_layout_name=self._active_layout.name,
+            screen_width=work.width,
+            screen_height=work.height,
+            on_save=self._on_editor_save,
+        )
+        editor.exec()
+
+    def _on_editor_save(self, layouts: list[Layout], active_name: str) -> None:
+        """Handle editor save: persist layouts and update state."""
+        self._layouts = layouts
+        save_layouts(self._layouts)
+        self._active_layout = self._find_layout(active_name)
+        self._config.active_layout = self._active_layout.name
+        save_config(self._config)
+        self._overlay.update_layout(self._active_layout)
+        self._update_tray_layouts()
+        log.info("Layouts saved from editor")
+
+    def _open_settings(self) -> None:
+        """Open the settings dialog."""
+        panel = SettingsPanel(
+            config=self._config,
+            on_save=self._on_settings_save,
+        )
+        panel.exec()
+
+    def _on_settings_save(self, new_config: Config) -> None:
+        """Handle settings save: persist config and re-register hotkey if changed."""
+        old_hotkey = self._config.hotkey
+        new_config.active_layout = self._config.active_layout
+        self._config = new_config
+        save_config(self._config)
+
+        # Re-register hotkey if it changed
+        if new_config.hotkey != old_hotkey:
+            unregister_hotkey(0, HOTKEY_OVERLAY_TOGGLE)
+            self._register_hotkey(new_config.hotkey)
+
+        log.info("Settings saved")
+
+    def _quit(self) -> None:
+        """Quit the application."""
+        unregister_hotkey(0, HOTKEY_OVERLAY_TOGGLE)
+        self._qt_app.quit()
+
+    def cleanup(self) -> None:
+        """Cleanup on exit."""
+        unregister_hotkey(0, HOTKEY_OVERLAY_TOGGLE)
+
+
 def main() -> None:
     """Application entry point.
 
@@ -80,45 +214,13 @@ def main() -> None:
     # Allow Ctrl+C in terminal to exit the Qt event loop
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
-    app = QApplication(sys.argv)
-    app.setQuitOnLastWindowClosed(False)
+    qt_app = QApplication(sys.argv)
+    qt_app.setQuitOnLastWindowClosed(False)
 
-    # Load configuration
-    config = load_config()
-    layouts = load_layouts()
+    app = _App(qt_app)
 
-    # Find active layout
-    active_layout = next(
-        (lay for lay in layouts if lay.name == config.active_layout),
-        layouts[0],
-    )
-
-    # Create overlay (hidden initially)
-    overlay = ZoneOverlay(active_layout)
-
-    # Register global hotkey
-    try:
-        mods, vk = parse_hotkey_string(config.hotkey)
-    except ValueError:
-        log.error("Invalid hotkey '%s', falling back to Ctrl+Alt+Z", config.hotkey)
-        mods, vk = parse_hotkey_string("Ctrl+Alt+Z")
-
-    if not register_hotkey(0, HOTKEY_OVERLAY_TOGGLE, mods, vk):
-        log.error(
-            "Could not register hotkey %s — may be in use by another app",
-            config.hotkey,
-        )
-
-    # Install native event filter for WM_HOTKEY
-    hotkey_filter = _HotkeyFilter(overlay)
-    app.installNativeEventFilter(hotkey_filter)
-
-    log.info("ZoneSnap started — press %s to toggle overlay", config.hotkey)
-
-    ret = app.exec()
-
-    # Cleanup
-    unregister_hotkey(0, HOTKEY_OVERLAY_TOGGLE)
+    ret = qt_app.exec()
+    app.cleanup()
     sys.exit(ret)
 
 
