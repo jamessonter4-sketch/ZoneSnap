@@ -1,13 +1,13 @@
 # ZoneSnap — Development Plan
 
-## Phase 1: Foundation ⬜
-- [ ] Project scaffolding: pyproject.toml, requirements.txt, src/ modules with __init__.py
-- [ ] Win32 API wrapper (src/platform/): enumerate windows, get/set window position and size
-- [ ] Zone data model (src/core/): Zone, Layout dataclasses, coordinates, geometry helpers
-- [ ] Zone hit-testing: pure function, cursor coords + zone list → matched zone or None
-- [ ] Config file I/O (src/persistence/): load/save layouts.json and config.json
-- [ ] Unit tests for zone geometry (hit-test, overlap detection, boundary validation)
-- [ ] Unit tests for config parsing (valid, malformed, missing fields, defaults)
+## Phase 1: Foundation ✅
+- [x] Project scaffolding: pyproject.toml, requirements.txt, src/ modules with __init__.py
+- [x] Win32 API wrapper (src/platform/): enumerate windows, get/set window position and size
+- [x] Zone data model (src/core/): Zone, Layout dataclasses, coordinates, geometry helpers
+- [x] Zone hit-testing: pure function, cursor coords + zone list → matched zone or None
+- [x] Config file I/O (src/persistence/): load/save layouts.json and config.json
+- [x] Unit tests for zone geometry (hit-test, overlap detection, boundary validation)
+- [x] Unit tests for config parsing (valid, malformed, missing fields, defaults)
 
 ## Phase 2: Core Snapping ⬜
 - [ ] Global hotkey registration (Ctrl+Alt+Z) via Win32 RegisterHotKey
@@ -43,3 +43,4 @@
 
 ## Session Log
 <!-- Append one line after each Claude Code session -->
+- 2026-02-21: Phase 1 complete — core models, geometry, persistence, Win32 wrappers, 128 tests, ARCHITECTURE.md, CONVENTIONS.md
