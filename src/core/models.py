@@ -27,15 +27,21 @@ class Rect:
     width: int
     height: int
 
+    def __post_init__(self) -> None:
+        if self.width <= 0:
+            raise ValueError(f"width must be positive, got {self.width}")
+        if self.height <= 0:
+            raise ValueError(f"height must be positive, got {self.height}")
+
     @property
     def right(self) -> int:
         """X coordinate of the right edge."""
-        ...
+        return self.x + self.width
 
     @property
     def bottom(self) -> int:
         """Y coordinate of the bottom edge."""
-        ...
+        return self.y + self.height
 
     def contains_point(self, px: int, py: int) -> bool:
         """Return True if the point (px, py) lies inside this rectangle.
@@ -43,18 +49,23 @@ class Rect:
         Points on the left/top borders are included.
         Points on the right/bottom borders are excluded (half-open interval).
         """
-        ...
+        return self.x <= px < self.right and self.y <= py < self.bottom
 
     def intersects(self, other: Rect) -> bool:
         """Return True if this rectangle overlaps with *other*.
 
         Adjacent rectangles (sharing an edge but no area) do NOT intersect.
         """
-        ...
+        return (
+            self.x < other.right
+            and other.x < self.right
+            and self.y < other.bottom
+            and other.y < self.bottom
+        )
 
     def area(self) -> int:
         """Return the area in square pixels."""
-        ...
+        return self.width * self.height
 
 
 @dataclass
@@ -87,7 +98,7 @@ class Layout:
 
     def zone_names(self) -> list[str]:
         """Return a list of zone names in index order."""
-        ...
+        return [z.name for z in sorted(self.zones, key=lambda z: z.index)]
 
 
 @dataclass

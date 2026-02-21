@@ -28,7 +28,13 @@ def hit_test(cursor_x: int, cursor_y: int, zones: list[Zone]) -> Zone | None:
     Returns:
         The matching Zone, or None if the cursor is outside all zones.
     """
-    ...
+    match: Zone | None = None
+    for zone in zones:
+        if zone.rect.contains_point(cursor_x, cursor_y) and (
+            match is None or zone.index > match.index
+        ):
+            match = zone
+    return match
 
 
 def find_overlapping_pairs(zones: list[Zone]) -> list[tuple[Zone, Zone]]:
@@ -42,7 +48,12 @@ def find_overlapping_pairs(zones: list[Zone]) -> list[tuple[Zone, Zone]]:
     Returns:
         List of (zone_a, zone_b) tuples for every overlapping pair.
     """
-    ...
+    pairs: list[tuple[Zone, Zone]] = []
+    for i, a in enumerate(zones):
+        for b in zones[i + 1 :]:
+            if a.rect.intersects(b.rect):
+                pairs.append((a, b))
+    return pairs
 
 
 def validate_zones_within_bounds(
@@ -57,7 +68,17 @@ def validate_zones_within_bounds(
     Returns:
         List of zones that are partially or fully outside *screen*.
     """
-    ...
+    out_of_bounds: list[Zone] = []
+    for zone in zones:
+        r = zone.rect
+        if (
+            r.x < screen.x
+            or r.y < screen.y
+            or r.right > screen.right
+            or r.bottom > screen.bottom
+        ):
+            out_of_bounds.append(zone)
+    return out_of_bounds
 
 
 def validate_layout(layout: Layout, screen: Rect) -> list[str]:
@@ -77,4 +98,26 @@ def validate_layout(layout: Layout, screen: Rect) -> list[str]:
     Returns:
         List of human-readable error strings. Empty list means valid.
     """
-    ...
+    errors: list[str] = []
+
+    if not layout.zones:
+        errors.append("Layout must contain at least one zone")
+        return errors
+
+    # Duplicate zone names
+    names = [z.name for z in layout.zones]
+    seen: set[str] = set()
+    for name in names:
+        if name in seen:
+            errors.append(f"Duplicate zone name: '{name}'")
+        seen.add(name)
+
+    # Overlapping zones
+    for a, b in find_overlapping_pairs(layout.zones):
+        errors.append(f"Zones overlap: '{a.name}' and '{b.name}'")
+
+    # Out-of-bounds zones
+    for zone in validate_zones_within_bounds(layout.zones, screen):
+        errors.append(f"Zone '{zone.name}' extends outside screen bounds")
+
+    return errors
