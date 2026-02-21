@@ -8,12 +8,54 @@ This module depends on pywin32. It must NOT import from src/ui/.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+import ctypes
+import logging
 
+import win32api
+import win32con
+
+log = logging.getLogger(__name__)
 
 # Hotkey ID constants
 HOTKEY_OVERLAY_TOGGLE: int = 1
+
+# Modifier name → Win32 MOD_ flag
+_MOD_MAP: dict[str, int] = {
+    "ctrl": win32con.MOD_CONTROL,
+    "alt": win32con.MOD_ALT,
+    "shift": win32con.MOD_SHIFT,
+    "win": win32con.MOD_WIN,
+}
+
+# Key name → Win32 virtual key code
+_VK_MAP: dict[str, int] = {
+    **{chr(c).lower(): c for c in range(ord("A"), ord("Z") + 1)},  # a-z → VK_A..VK_Z
+    **{str(n): 0x30 + n for n in range(10)},  # 0-9
+    **{f"f{n}": win32con.VK_F1 + n - 1 for n in range(1, 25)},  # F1-F24
+    "space": win32con.VK_SPACE,
+    "enter": win32con.VK_RETURN,
+    "return": win32con.VK_RETURN,
+    "tab": win32con.VK_TAB,
+    "escape": win32con.VK_ESCAPE,
+    "esc": win32con.VK_ESCAPE,
+    "delete": win32con.VK_DELETE,
+    "insert": win32con.VK_INSERT,
+    "home": win32con.VK_HOME,
+    "end": win32con.VK_END,
+    "pageup": win32con.VK_PRIOR,
+    "pagedown": win32con.VK_NEXT,
+    "up": win32con.VK_UP,
+    "down": win32con.VK_DOWN,
+    "left": win32con.VK_LEFT,
+    "right": win32con.VK_RIGHT,
+}
+
+# Modifier name → virtual key code (for is_modifier_pressed)
+_MODIFIER_VK: dict[str, int] = {
+    "shift": win32con.VK_SHIFT,
+    "ctrl": win32con.VK_CONTROL,
+    "alt": win32con.VK_MENU,
+}
 
 
 def parse_hotkey_string(hotkey: str) -> tuple[int, int]:
@@ -30,7 +72,26 @@ def parse_hotkey_string(hotkey: str) -> tuple[int, int]:
     Raises:
         ValueError: If the hotkey string is malformed or uses unsupported keys.
     """
-    ...
+    parts = [p.strip() for p in hotkey.split("+")]
+    if len(parts) < 2:
+        raise ValueError(
+            f"Hotkey must have at least one modifier and a key: '{hotkey}'"
+        )
+
+    modifiers = 0
+    key_part = parts[-1].lower()
+    mod_parts = parts[:-1]
+
+    for mod in mod_parts:
+        mod_lower = mod.lower()
+        if mod_lower not in _MOD_MAP:
+            raise ValueError(f"Unknown modifier '{mod}' in hotkey '{hotkey}'")
+        modifiers |= _MOD_MAP[mod_lower]
+
+    if key_part not in _VK_MAP:
+        raise ValueError(f"Unknown key '{parts[-1]}' in hotkey '{hotkey}'")
+
+    return (modifiers, _VK_MAP[key_part])
 
 
 def register_hotkey(
@@ -47,7 +108,20 @@ def register_hotkey(
     Returns:
         True if registration succeeded, False if the hotkey is already taken.
     """
-    ...
+    try:
+        result = ctypes.windll.user32.RegisterHotKey(
+            hwnd, hotkey_id, modifiers, vk
+        )
+        if not result:
+            log.warning(
+                "Failed to register hotkey id=%d (may already be taken)",
+                hotkey_id,
+            )
+            return False
+        return True
+    except Exception:
+        log.exception("Error registering hotkey id=%d", hotkey_id)
+        return False
 
 
 def unregister_hotkey(hwnd: int, hotkey_id: int) -> None:
@@ -57,7 +131,10 @@ def unregister_hotkey(hwnd: int, hotkey_id: int) -> None:
         hwnd: Window handle used during registration.
         hotkey_id: The hotkey identifier to unregister.
     """
-    ...
+    try:
+        ctypes.windll.user32.UnregisterHotKey(hwnd, hotkey_id)
+    except Exception:
+        log.debug("Failed to unregister hotkey id=%d", hotkey_id)
 
 
 def is_modifier_pressed(modifier: str) -> bool:
@@ -71,4 +148,8 @@ def is_modifier_pressed(modifier: str) -> bool:
     Returns:
         True if the modifier key is currently pressed.
     """
-    ...
+    vk = _MODIFIER_VK.get(modifier.lower())
+    if vk is None:
+        return False
+    state = win32api.GetAsyncKeyState(vk)
+    return bool(state & 0x8000)
