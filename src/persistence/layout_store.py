@@ -8,9 +8,14 @@ This module must NOT import from src/ui/ or PySide6.
 
 from __future__ import annotations
 
+import json
+import logging
 from pathlib import Path
+from typing import Any
 
-from src.core.models import Layout, Zone
+from src.core.models import Layout, Rect, Zone
+
+log = logging.getLogger(__name__)
 
 # Default config directory: %APPDATA%\ZoneSnap\
 DEFAULT_CONFIG_DIR: Path = Path.home() / "AppData" / "Roaming" / "ZoneSnap"
@@ -26,7 +31,8 @@ def get_layouts_path(config_dir: Path = DEFAULT_CONFIG_DIR) -> Path:
     Returns:
         Path to the layouts.json file.
     """
-    ...
+    config_dir.mkdir(parents=True, exist_ok=True)
+    return config_dir / LAYOUTS_FILENAME
 
 
 def load_layouts(config_dir: Path = DEFAULT_CONFIG_DIR) -> list[Layout]:
@@ -43,7 +49,42 @@ def load_layouts(config_dir: Path = DEFAULT_CONFIG_DIR) -> list[Layout]:
     Returns:
         List of Layout instances. Always contains at least one layout.
     """
-    ...
+    path = config_dir / LAYOUTS_FILENAME
+    if not path.exists():
+        return [create_default_layout()]
+
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        log.warning("Could not read %s, using default layout", path)
+        return [create_default_layout()]
+
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        log.warning("Malformed JSON in %s, using default layout", path)
+        return [create_default_layout()]
+
+    if not isinstance(data, dict) or "layouts" not in data:
+        log.warning("Missing 'layouts' key in %s, using default layout", path)
+        return [create_default_layout()]
+
+    raw_layouts = data["layouts"]
+    if not isinstance(raw_layouts, list) or len(raw_layouts) == 0:
+        log.warning("Empty or invalid layouts array in %s, using default layout", path)
+        return [create_default_layout()]
+
+    layouts: list[Layout] = []
+    for raw_layout in raw_layouts:
+        parsed = _parse_layout(raw_layout)
+        if parsed is not None:
+            layouts.append(parsed)
+
+    if not layouts:
+        log.warning("No valid layouts found in %s, using default layout", path)
+        return [create_default_layout()]
+
+    return layouts
 
 
 def save_layouts(
@@ -57,15 +98,97 @@ def save_layouts(
         layouts: List of layouts to persist.
         config_dir: Override for the config directory.
     """
-    ...
+    path = get_layouts_path(config_dir)
+    data = {
+        "layouts": [_layout_to_dict(layout) for layout in layouts],
+    }
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def create_default_layout() -> Layout:
     """Create a default two-zone layout splitting the screen in half.
 
-    Uses 5120×1392 as the default usable area (5120×1440 minus ~48px taskbar).
+    Uses 5120x1392 as the default usable area (5120x1440 minus ~48px taskbar).
 
     Returns:
         A Layout named "Default" with two equal zones.
     """
-    ...
+    return Layout(
+        name="Default",
+        zones=[
+            Zone("Left", Rect(0, 0, 2560, 1392), index=0),
+            Zone("Right", Rect(2560, 0, 2560, 1392), index=1),
+        ],
+    )
+
+
+def _parse_zone(data: Any) -> Zone | None:
+    """Parse a zone dict into a Zone, or None if invalid."""
+    if not isinstance(data, dict):
+        return None
+
+    name = data.get("name")
+    if not isinstance(name, str) or not name:
+        return None
+
+    try:
+        x = int(data["x"])
+        y = int(data["y"])
+        width = int(data["width"])
+        height = int(data["height"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    index = data.get("index", 0)
+    if not isinstance(index, int):
+        index = 0
+
+    try:
+        rect = Rect(x, y, width, height)
+    except ValueError:
+        return None
+
+    return Zone(name=name, rect=rect, index=index)
+
+
+def _parse_layout(data: Any) -> Layout | None:
+    """Parse a layout dict into a Layout, or None if invalid."""
+    if not isinstance(data, dict):
+        return None
+
+    name = data.get("name")
+    if not isinstance(name, str) or not name:
+        return None
+
+    raw_zones = data.get("zones", [])
+    if not isinstance(raw_zones, list):
+        return None
+
+    zones: list[Zone] = []
+    for raw_zone in raw_zones:
+        zone = _parse_zone(raw_zone)
+        if zone is not None:
+            zones.append(zone)
+
+    if not zones:
+        return None
+
+    return Layout(name=name, zones=zones)
+
+
+def _layout_to_dict(layout: Layout) -> dict[str, Any]:
+    """Serialise a Layout to a JSON-compatible dict."""
+    return {
+        "name": layout.name,
+        "zones": [
+            {
+                "name": zone.name,
+                "x": zone.rect.x,
+                "y": zone.rect.y,
+                "width": zone.rect.width,
+                "height": zone.rect.height,
+                "index": zone.index,
+            }
+            for zone in layout.zones
+        ],
+    }
