@@ -1,0 +1,45 @@
+# ZoneSnap — Development Plan
+
+## Phase 1: Foundation ⬜
+- [ ] Project scaffolding: pyproject.toml, requirements.txt, src/ modules with __init__.py
+- [ ] Win32 API wrapper (src/platform/): enumerate windows, get/set window position and size
+- [ ] Zone data model (src/core/): Zone, Layout dataclasses, coordinates, geometry helpers
+- [ ] Zone hit-testing: pure function, cursor coords + zone list → matched zone or None
+- [ ] Config file I/O (src/persistence/): load/save layouts.json and config.json
+- [ ] Unit tests for zone geometry (hit-test, overlap detection, boundary validation)
+- [ ] Unit tests for config parsing (valid, malformed, missing fields, defaults)
+
+## Phase 2: Core Snapping ⬜
+- [ ] Global hotkey registration (Ctrl+Alt+Z) via Win32 RegisterHotKey
+- [ ] Zone overlay window: translucent, topmost, dark theme, shows zone boundaries + labels
+- [ ] Modifier key detection: Shift held during drag activates snap mode
+- [ ] Cursor tracking during drag → zone hit-test → highlight target zone
+- [ ] Window snap execution: move + resize target window to zone bounds via Win32 API
+- [ ] Overlay dismiss: hotkey toggle or Escape key
+
+## Phase 3: System Tray & Editor ⬜
+- [ ] System tray icon with context menu (PySide6 QSystemTrayIcon)
+- [ ] Zone editor: scaled canvas, draw/resize/delete zones with mouse
+- [ ] Layout management: save, load, rename, delete, switch between layouts
+- [ ] Settings panel: hotkey config, gap size, basic preferences
+- [ ] Wire system tray menu → overlay toggle, editor, settings, quit
+
+## Phase 4: Polish & Package ⬜
+- [ ] Toast notifications for snap actions and layout switches
+- [ ] Edge case handling: min-size windows, UWP detection, elevated window warning
+- [ ] Multiple instance prevention (mutex)
+- [ ] Resolution change detection and graceful degradation
+- [ ] Bundle as single portable .exe with PyInstaller
+- [ ] Manual test pass against acceptance criteria in agent_docs/SPEC.md
+
+## Phase 5: Nice-to-Haves ⬜
+- [ ] Quick-launch recipes (assign apps to zones, launch all with one action)
+- [ ] Per-app zone memory (remember last zone per executable)
+- [ ] Keyboard-driven zone assignment (number keys while overlay active)
+- [ ] Zone spanning across adjacent zones (Ctrl+drop)
+- [ ] Layout-specific hotkeys for instant switching
+
+---
+
+## Session Log
+<!-- Append one line after each Claude Code session -->
