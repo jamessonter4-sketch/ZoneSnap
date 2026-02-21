@@ -74,9 +74,7 @@ def parse_hotkey_string(hotkey: str) -> tuple[int, int]:
     """
     parts = [p.strip() for p in hotkey.split("+")]
     if len(parts) < 2:
-        raise ValueError(
-            f"Hotkey must have at least one modifier and a key: '{hotkey}'"
-        )
+        raise ValueError(f"Hotkey must have at least one modifier and a key: '{hotkey}'")
 
     modifiers = 0
     key_part = parts[-1].lower()
@@ -94,9 +92,7 @@ def parse_hotkey_string(hotkey: str) -> tuple[int, int]:
     return (modifiers, _VK_MAP[key_part])
 
 
-def register_hotkey(
-    hwnd: int, hotkey_id: int, modifiers: int, vk: int
-) -> bool:
+def register_hotkey(hwnd: int, hotkey_id: int, modifiers: int, vk: int) -> bool:
     """Register a global hotkey with the OS.
 
     Args:
@@ -109,9 +105,7 @@ def register_hotkey(
         True if registration succeeded, False if the hotkey is already taken.
     """
     try:
-        result = ctypes.windll.user32.RegisterHotKey(
-            hwnd, hotkey_id, modifiers, vk
-        )
+        result = ctypes.windll.user32.RegisterHotKey(hwnd, hotkey_id, modifiers, vk)
         if not result:
             log.warning(
                 "Failed to register hotkey id=%d (may already be taken)",

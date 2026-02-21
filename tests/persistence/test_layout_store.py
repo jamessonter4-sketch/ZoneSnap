@@ -63,10 +63,15 @@ class TestLoadLayouts:
                 {
                     "name": "Work",
                     "zones": [
-                        {"name": "Main", "x": 0, "y": 0,
-                         "width": 3000, "height": 1392, "index": 0},
-                        {"name": "Side", "x": 3000, "y": 0,
-                         "width": 2120, "height": 1392, "index": 1},
+                        {"name": "Main", "x": 0, "y": 0, "width": 3000, "height": 1392, "index": 0},
+                        {
+                            "name": "Side",
+                            "x": 3000,
+                            "y": 0,
+                            "width": 2120,
+                            "height": 1392,
+                            "index": 1,
+                        },
                     ],
                 }
             ]
@@ -120,9 +125,12 @@ class TestLoadLayouts:
         data = {
             "layouts": [
                 {"zones": [{"name": "Z", "x": 0, "y": 0, "width": 100, "height": 100}]},
-                {"name": "Good", "zones": [
-                    {"name": "Z", "x": 0, "y": 0, "width": 100, "height": 100},
-                ]},
+                {
+                    "name": "Good",
+                    "zones": [
+                        {"name": "Z", "x": 0, "y": 0, "width": 100, "height": 100},
+                    ],
+                },
             ]
         }
         (tmp_path / LAYOUTS_FILENAME).write_text(json.dumps(data), encoding="utf-8")
@@ -169,9 +177,12 @@ class TestLoadLayouts:
         data = {
             "layouts": [
                 {"name": "Empty", "zones": [{"name": "Bad"}]},
-                {"name": "Good", "zones": [
-                    {"name": "Z", "x": 0, "y": 0, "width": 100, "height": 100},
-                ]},
+                {
+                    "name": "Good",
+                    "zones": [
+                        {"name": "Z", "x": 0, "y": 0, "width": 100, "height": 100},
+                    ],
+                },
             ]
         }
         (tmp_path / LAYOUTS_FILENAME).write_text(json.dumps(data), encoding="utf-8")
@@ -277,3 +288,48 @@ class TestSaveLayouts:
         save_layouts(layouts, tmp_path)
         data = json.loads((tmp_path / LAYOUTS_FILENAME).read_text(encoding="utf-8"))
         assert len(data["layouts"]) == 2
+
+    def test_hotkey_roundtrip(self, tmp_path: Path) -> None:
+        layouts = [
+            Layout("Work", [Zone("Z", Rect(0, 0, 100, 100))], hotkey="Ctrl+Alt+1"),
+        ]
+        save_layouts(layouts, tmp_path)
+        loaded = load_layouts(tmp_path)
+        assert loaded[0].hotkey == "Ctrl+Alt+1"
+
+    def test_hotkey_omitted_when_empty(self, tmp_path: Path) -> None:
+        layouts = [Layout("Work", [Zone("Z", Rect(0, 0, 100, 100))])]
+        save_layouts(layouts, tmp_path)
+        data = json.loads((tmp_path / LAYOUTS_FILENAME).read_text(encoding="utf-8"))
+        assert "hotkey" not in data["layouts"][0]
+
+    def test_hotkey_default_empty(self, tmp_path: Path) -> None:
+        data = {
+            "layouts": [
+                {
+                    "name": "Test",
+                    "zones": [{"name": "Z", "x": 0, "y": 0, "width": 100, "height": 100}],
+                }
+            ]
+        }
+        (tmp_path / LAYOUTS_FILENAME).write_text(json.dumps(data), encoding="utf-8")
+        layouts = load_layouts(tmp_path)
+        assert layouts[0].hotkey == ""
+
+    def test_recipes_roundtrip(self, tmp_path: Path) -> None:
+        layouts = [
+            Layout(
+                "Work",
+                [Zone("Browser", Rect(0, 0, 100, 100))],
+                recipes={"Browser": r"C:\Apps\chrome.exe"},
+            ),
+        ]
+        save_layouts(layouts, tmp_path)
+        loaded = load_layouts(tmp_path)
+        assert loaded[0].recipes == {"Browser": r"C:\Apps\chrome.exe"}
+
+    def test_recipes_omitted_when_empty(self, tmp_path: Path) -> None:
+        layouts = [Layout("Work", [Zone("Z", Rect(0, 0, 100, 100))])]
+        save_layouts(layouts, tmp_path)
+        data = json.loads((tmp_path / LAYOUTS_FILENAME).read_text(encoding="utf-8"))
+        assert "recipes" not in data["layouts"][0]

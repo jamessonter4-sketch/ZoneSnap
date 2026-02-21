@@ -27,13 +27,15 @@ DWMWA_EXTENDED_FRAME_BOUNDS = 9
 _dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
 
 # Window class names to exclude from enumeration
-_EXCLUDED_CLASSES: frozenset[str] = frozenset({
-    "Progman",              # Desktop
-    "WorkerW",              # Desktop background
-    "Shell_TrayWnd",        # Taskbar
-    "Shell_SecondaryTrayWnd",
-    "Windows.UI.Core.CoreWindow",  # Start menu, Action Center, etc.
-})
+_EXCLUDED_CLASSES: frozenset[str] = frozenset(
+    {
+        "Progman",  # Desktop
+        "WorkerW",  # Desktop background
+        "Shell_TrayWnd",  # Taskbar
+        "Shell_SecondaryTrayWnd",
+        "Windows.UI.Core.CoreWindow",  # Start menu, Action Center, etc.
+    }
+)
 
 
 @dataclass
@@ -220,10 +222,7 @@ def move_window(hwnd: int, target: Rect) -> Rect:
     # Read back actual position to detect min-size constraints
     actual = get_extended_frame_bounds(hwnd)
 
-    if (
-        abs(actual.width - target.width) > 10
-        or abs(actual.height - target.height) > 10
-    ):
+    if abs(actual.width - target.width) > 10 or abs(actual.height - target.height) > 10:
         log.debug(
             "Window %s has size constraints: requested %dx%d, got %dx%d",
             hwnd,
@@ -234,6 +233,36 @@ def move_window(hwnd: int, target: Rect) -> Rect:
         )
 
     return actual
+
+
+def get_process_exe(hwnd: int) -> str | None:
+    """Get the executable path for the process that owns a window.
+
+    Args:
+        hwnd: Win32 window handle.
+
+    Returns:
+        Full path to the executable, or None on failure.
+    """
+    try:
+        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+        h_process = ctypes.windll.kernel32.OpenProcess(
+            win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid
+        )
+        if not h_process:
+            return None
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = ctypes.wintypes.DWORD(1024)
+            if ctypes.windll.kernel32.QueryFullProcessImageNameW(
+                h_process, 0, buf, ctypes.byref(size)
+            ):
+                return buf.value
+            return None
+        finally:
+            ctypes.windll.kernel32.CloseHandle(h_process)
+    except Exception:
+        return None
 
 
 def is_fullscreen(hwnd: int) -> bool:
@@ -260,12 +289,7 @@ def is_fullscreen(hwnd: int) -> bool:
     screen_w = win32api.GetSystemMetrics(win32con.SM_CXSCREEN)
     screen_h = win32api.GetSystemMetrics(win32con.SM_CYSCREEN)
 
-    return (
-        left <= 0
-        and top <= 0
-        and right >= screen_w
-        and bottom >= screen_h
-    )
+    return left <= 0 and top <= 0 and right >= screen_w and bottom >= screen_h
 
 
 def is_elevated(hwnd: int) -> bool:
@@ -313,9 +337,7 @@ def _check_elevated_token(h_process: int) -> bool:
     TokenElevation = 20  # noqa: N806
 
     h_token = ctypes.wintypes.HANDLE()
-    if not ctypes.windll.advapi32.OpenProcessToken(
-        h_process, TOKEN_QUERY, ctypes.byref(h_token)
-    ):
+    if not ctypes.windll.advapi32.OpenProcessToken(h_process, TOKEN_QUERY, ctypes.byref(h_token)):
         return False
 
     try:

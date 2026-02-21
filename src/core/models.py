@@ -91,10 +91,14 @@ class Layout:
     Attributes:
         name: Unique display name, e.g. "Deep Work", "Research Mode".
         zones: Ordered list of zones. Should not overlap (enforced by editor).
+        hotkey: Optional hotkey string for instant switching (e.g. "Ctrl+Alt+1").
+        recipes: Map of zone_name → exe_path for quick-launch.
     """
 
     name: str
     zones: list[Zone] = field(default_factory=list)
+    hotkey: str = ""
+    recipes: dict[str, str] = field(default_factory=dict)
 
     def zone_names(self) -> list[str]:
         """Return a list of zone names in index order."""

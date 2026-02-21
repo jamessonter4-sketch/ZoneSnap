@@ -87,9 +87,7 @@ def load_layouts(config_dir: Path = DEFAULT_CONFIG_DIR) -> list[Layout]:
     return layouts
 
 
-def save_layouts(
-    layouts: list[Layout], config_dir: Path = DEFAULT_CONFIG_DIR
-) -> None:
+def save_layouts(layouts: list[Layout], config_dir: Path = DEFAULT_CONFIG_DIR) -> None:
     """Write all layouts to disk as human-readable JSON.
 
     Creates the config directory if it does not exist.
@@ -173,12 +171,23 @@ def _parse_layout(data: Any) -> Layout | None:
     if not zones:
         return None
 
-    return Layout(name=name, zones=zones)
+    hotkey = data.get("hotkey", "")
+    if not isinstance(hotkey, str):
+        hotkey = ""
+
+    raw_recipes = data.get("recipes", {})
+    recipes: dict[str, str] = {}
+    if isinstance(raw_recipes, dict):
+        for k, v in raw_recipes.items():
+            if isinstance(k, str) and isinstance(v, str):
+                recipes[k] = v
+
+    return Layout(name=name, zones=zones, hotkey=hotkey, recipes=recipes)
 
 
 def _layout_to_dict(layout: Layout) -> dict[str, Any]:
     """Serialise a Layout to a JSON-compatible dict."""
-    return {
+    d: dict[str, Any] = {
         "name": layout.name,
         "zones": [
             {
@@ -192,3 +201,8 @@ def _layout_to_dict(layout: Layout) -> dict[str, Any]:
             for zone in layout.zones
         ],
     }
+    if layout.hotkey:
+        d["hotkey"] = layout.hotkey
+    if layout.recipes:
+        d["recipes"] = layout.recipes
+    return d

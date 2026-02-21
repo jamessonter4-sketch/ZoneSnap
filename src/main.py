@@ -27,12 +27,17 @@ if _project_root not in sys.path:
 import ctypes
 import ctypes.wintypes
 import logging
+import os
 import signal
+import subprocess
+import time
+from collections.abc import Callable
 
 from PySide6.QtCore import QAbstractNativeEventFilter
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from src.core.models import Config, Layout
+from src.core.models import Config, Layout, Zone
+from src.persistence.app_zone_store import AppZoneMemory
 from src.persistence.config_store import load_config, save_config
 from src.persistence.layout_store import load_layouts, save_layouts
 from src.platform.hotkeys import (
@@ -42,6 +47,7 @@ from src.platform.hotkeys import (
     unregister_hotkey,
 )
 from src.platform.system_info import get_work_area
+from src.platform.window_manager import enumerate_windows, get_process_exe, move_window
 from src.ui.editor import ZoneEditor
 from src.ui.overlay import ZoneOverlay
 from src.ui.settings import SettingsPanel
@@ -52,6 +58,7 @@ log = logging.getLogger(__name__)
 _WM_HOTKEY = 0x0312
 _MUTEX_NAME = "ZoneSnap_SingleInstance"
 _ERROR_ALREADY_EXISTS = 183
+_HOTKEY_LAYOUT_BASE = 100  # layout hotkey IDs: 100, 101, 102, ...
 
 
 def _acquire_single_instance_mutex() -> int | None:
@@ -72,9 +79,14 @@ def _acquire_single_instance_mutex() -> int | None:
 class _HotkeyFilter(QAbstractNativeEventFilter):
     """Intercepts Win32 WM_HOTKEY messages in the Qt event loop."""
 
-    def __init__(self, overlay: ZoneOverlay) -> None:
+    def __init__(
+        self,
+        overlay: ZoneOverlay,
+        on_layout_hotkey: Callable[[int], None] | None = None,
+    ) -> None:
         super().__init__()
         self._overlay = overlay
+        self._on_layout_hotkey = on_layout_hotkey
 
     def nativeEventFilter(  # noqa: N802
         self, event_type: bytes | bytearray, message: object
@@ -82,9 +94,13 @@ class _HotkeyFilter(QAbstractNativeEventFilter):
         if event_type == b"windows_generic_MSG":
             try:
                 msg = ctypes.wintypes.MSG.from_address(int(message))  # type: ignore[arg-type]
-                if msg.message == _WM_HOTKEY and msg.wParam == HOTKEY_OVERLAY_TOGGLE:
-                    self._overlay.toggle()
-                    return (True, 0)
+                if msg.message == _WM_HOTKEY:
+                    if msg.wParam == HOTKEY_OVERLAY_TOGGLE:
+                        self._overlay.toggle()
+                        return (True, 0)
+                    if msg.wParam >= _HOTKEY_LAYOUT_BASE and self._on_layout_hotkey is not None:
+                        self._on_layout_hotkey(msg.wParam - _HOTKEY_LAYOUT_BASE)
+                        return (True, 0)
             except Exception:
                 log.debug("Failed to parse native event", exc_info=True)
         return (False, 0)
@@ -98,10 +114,12 @@ class _App:
         self._config = load_config()
         self._layouts = load_layouts()
         self._active_layout = self._find_layout(self._config.active_layout)
+        self._app_zone_memory = AppZoneMemory()
 
         # Overlay
         self._overlay = ZoneOverlay(self._active_layout)
         self._overlay.set_snap_callback(self._on_snap)
+        self._overlay.set_snap_record_callback(self._on_snap_record)
 
         # System tray
         self._tray = SystemTray(
@@ -110,6 +128,7 @@ class _App:
             on_open_editor=self._open_editor,
             on_open_settings=self._open_settings,
             on_switch_layout=self._switch_layout,
+            on_launch_recipe=self._launch_recipe,
             on_quit=self._quit,
         )
         self._update_tray_layouts()
@@ -118,8 +137,11 @@ class _App:
         self._register_hotkey(self._config.hotkey)
 
         # Native event filter
-        self._hotkey_filter = _HotkeyFilter(self._overlay)
+        self._hotkey_filter = _HotkeyFilter(self._overlay, on_layout_hotkey=self._on_layout_hotkey)
         qt_app.installNativeEventFilter(self._hotkey_filter)
+
+        # Register layout-specific hotkeys
+        self._register_layout_hotkeys()
 
         # Monitor resolution changes
         screen = qt_app.primaryScreen()
@@ -154,6 +176,26 @@ class _App:
                 hotkey_str,
             )
 
+    def _register_layout_hotkeys(self) -> None:
+        """Register hotkeys for all layouts that have one."""
+        for i, layout in enumerate(self._layouts):
+            if layout.hotkey:
+                try:
+                    mods, vk = parse_hotkey_string(layout.hotkey)
+                    register_hotkey(0, _HOTKEY_LAYOUT_BASE + i, mods, vk)
+                except ValueError:
+                    log.error("Invalid layout hotkey '%s' for '%s'", layout.hotkey, layout.name)
+
+    def _unregister_layout_hotkeys(self) -> None:
+        """Unregister all layout-specific hotkeys."""
+        for i in range(len(self._layouts)):
+            unregister_hotkey(0, _HOTKEY_LAYOUT_BASE + i)
+
+    def _on_layout_hotkey(self, layout_index: int) -> None:
+        """Handle a layout-specific hotkey press."""
+        if 0 <= layout_index < len(self._layouts):
+            self._switch_layout(self._layouts[layout_index].name)
+
     # -- Actions --------------------------------------------------------------
 
     def _toggle_overlay(self) -> None:
@@ -166,6 +208,67 @@ class _App:
             self._tray.show_message("ZoneSnap", f"'{title}' → {zone_name} ({detail})")
         else:
             self._tray.show_message("ZoneSnap", f"'{title}' → {zone_name}")
+
+    def _on_snap_record(self, exe_path: str, layout_name: str, zone_name: str) -> None:
+        """Record a snap for per-app zone memory."""
+        self._app_zone_memory.record(exe_path, layout_name, zone_name)
+
+    def _launch_recipe(self) -> None:
+        """Launch all apps assigned to zones in the current layout's recipe."""
+        recipes = self._active_layout.recipes
+        if not recipes:
+            self._tray.show_message("ZoneSnap", "No recipe set for this layout.")
+            return
+
+        zone_map = {z.name: z for z in self._active_layout.zones}
+        launched = 0
+        for zone_name, exe_path in recipes.items():
+            zone = zone_map.get(zone_name)
+            if not zone:
+                log.warning("Recipe references unknown zone '%s'", zone_name)
+                continue
+            if not os.path.isfile(exe_path):
+                log.warning("Recipe exe not found: %s", exe_path)
+                continue
+            try:
+                subprocess.Popen(
+                    [exe_path],
+                    creationflags=subprocess.DETACHED_PROCESS,
+                )
+                launched += 1
+            except OSError:
+                log.exception("Failed to launch %s", exe_path)
+
+        if launched:
+            # Wait briefly for windows to appear, then snap them
+            self._qt_app.processEvents()
+            time.sleep(1.5)
+            self._snap_recipe_windows(recipes, zone_map)
+            self._tray.show_message("ZoneSnap", f"Launched {launched} app(s)")
+
+    def _snap_recipe_windows(
+        self,
+        recipes: dict[str, str],
+        zone_map: dict[str, Zone],
+    ) -> None:
+        """Snap recently launched recipe windows to their assigned zones."""
+        # Build exe→zone lookup (lowercase exe paths)
+        exe_to_zone: dict[str, Zone] = {}
+        for zone_name, exe_path in recipes.items():
+            zone = zone_map.get(zone_name)
+            if zone:
+                exe_to_zone[exe_path.lower()] = zone
+
+        windows = enumerate_windows()
+        for win in windows:
+            exe = get_process_exe(win.hwnd)
+            if exe and exe.lower() in exe_to_zone:
+                zone = exe_to_zone[exe.lower()]
+                try:
+                    move_window(win.hwnd, zone.rect)
+                    log.info("Recipe: snapped '%s' to '%s'", win.title, zone.name)
+                except Exception:
+                    log.exception("Recipe: failed to snap '%s'", win.title)
 
     def _switch_layout(self, name: str) -> None:
         """Switch to a different layout by name."""
@@ -191,6 +294,7 @@ class _App:
 
     def _on_editor_save(self, layouts: list[Layout], active_name: str) -> None:
         """Handle editor save: persist layouts and update state."""
+        self._unregister_layout_hotkeys()
         self._layouts = layouts
         save_layouts(self._layouts)
         self._active_layout = self._find_layout(active_name)
@@ -198,6 +302,7 @@ class _App:
         save_config(self._config)
         self._overlay.update_layout(self._active_layout)
         self._update_tray_layouts()
+        self._register_layout_hotkeys()
         log.info("Layouts saved from editor")
 
     def _open_settings(self) -> None:
@@ -235,11 +340,13 @@ class _App:
     def _quit(self) -> None:
         """Quit the application."""
         unregister_hotkey(0, HOTKEY_OVERLAY_TOGGLE)
+        self._unregister_layout_hotkeys()
         self._qt_app.quit()
 
     def cleanup(self) -> None:
         """Cleanup on exit."""
         unregister_hotkey(0, HOTKEY_OVERLAY_TOGGLE)
+        self._unregister_layout_hotkeys()
 
 
 def main() -> None:

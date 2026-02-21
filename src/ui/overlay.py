@@ -26,12 +26,14 @@ from PySide6.QtWidgets import QWidget
 from src.core.geometry import hit_test
 from src.core.models import Layout, Rect, Zone
 from src.platform.system_info import get_work_area
-from src.platform.window_manager import is_elevated, is_fullscreen, move_window
+from src.platform.window_manager import get_process_exe, is_elevated, is_fullscreen, move_window
 
 log = logging.getLogger(__name__)
 
 # Callback type for snap notifications
 SnapCallback = Callable[[str, str, str], None]  # (title, zone_name, detail)
+# Callback for recording snap (exe_path, layout_name, zone_name)
+SnapRecordCallback = Callable[[str, str, str], None]
 
 # Visual constants
 _BG_COLOR = QColor(20, 20, 30, 178)
@@ -55,6 +57,7 @@ class ZoneOverlay(QWidget):
     3. While visible, a polling timer tracks cursor position and modifier state.
     4. Shift + left-button drag activates snap mode: zones highlight under cursor.
     5. On mouse release in a zone, the dragged window snaps to zone bounds.
+    6. Pressing 1-9 sends the foreground window to the corresponding zone.
     """
 
     def __init__(self, layout: Layout) -> None:
@@ -66,10 +69,14 @@ class ZoneOverlay(QWidget):
         super().__init__()
         self._layout = layout
         self._highlighted_zone: Zone | None = None
+        self._span_zones: list[Zone] = []  # zones collected during Ctrl+Shift drag
         self._snap_active: bool = False
+        self._ctrl_span: bool = False  # True when Ctrl is held for spanning
         self._drag_hwnd: int = 0
         self._work_area: Rect = get_work_area()
         self._on_snap: SnapCallback | None = None
+        self._on_snap_record: SnapRecordCallback | None = None
+        self._number_keys_down: set[int] = set()  # track pressed number keys for edge detection
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -94,8 +101,10 @@ class ZoneOverlay(QWidget):
             self._work_area.height,
         )
         self._snap_active = False
+        self._ctrl_span = False
         self._drag_hwnd = 0
         self._highlighted_zone = None
+        self._span_zones = []
         self.show()
         self._apply_click_through()
         self._poll_timer.start(_POLL_INTERVAL_MS)
@@ -104,8 +113,10 @@ class ZoneOverlay(QWidget):
         """Hide the overlay. Snapped windows remain in position."""
         self._poll_timer.stop()
         self._snap_active = False
+        self._ctrl_span = False
         self._drag_hwnd = 0
         self._highlighted_zone = None
+        self._span_zones = []
         self.hide()
 
     def toggle(self) -> None:
@@ -123,6 +134,14 @@ class ZoneOverlay(QWidget):
                       detail is "" on success, or a warning message.
         """
         self._on_snap = callback
+
+    def set_snap_record_callback(self, callback: SnapRecordCallback) -> None:
+        """Set a callback to record successful snaps for per-app memory.
+
+        Args:
+            callback: Called with (exe_path, layout_name, zone_name).
+        """
+        self._on_snap_record = callback
 
     def update_layout(self, layout: Layout) -> None:
         """Switch to a different layout and redraw zones.
@@ -145,10 +164,11 @@ class ZoneOverlay(QWidget):
         font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
 
+        span_names = {z.name for z in self._span_zones}
         for zone in self._layout.zones:
             highlighted = (
                 self._highlighted_zone is not None and zone.name == self._highlighted_zone.name
-            )
+            ) or zone.name in span_names
             self._paint_zone(painter, zone, highlighted)
 
         painter.end()
@@ -193,23 +213,50 @@ class ZoneOverlay(QWidget):
             self.hide_overlay()
             return
 
+        # Number keys 1-9: snap foreground window to zone by index (rising edge only)
+        current_numbers: set[int] = set()
+        for num in range(1, 10):
+            vk = 0x30 + num  # VK_1=0x31 .. VK_9=0x39
+            if win32api.GetAsyncKeyState(vk) & 0x8000:
+                current_numbers.add(num)
+                if num not in self._number_keys_down:
+                    self._snap_to_zone_by_index(num - 1)
+        self._number_keys_down = current_numbers
+
         shift_held = bool(win32api.GetAsyncKeyState(win32con.VK_SHIFT) & 0x8000)
+        ctrl_held = bool(win32api.GetAsyncKeyState(win32con.VK_CONTROL) & 0x8000)
         lbutton_down = bool(win32api.GetAsyncKeyState(win32con.VK_LBUTTON) & 0x8000)
         cursor_x, cursor_y = win32api.GetCursorPos()
 
         if shift_held and lbutton_down:
             if not self._snap_active:
                 self._enter_snap_mode()
+                self._ctrl_span = ctrl_held
+                self._span_zones = []
+
             zone = hit_test(cursor_x, cursor_y, self._layout.zones)
-            if zone != self._highlighted_zone:
+
+            if self._ctrl_span or ctrl_held:
+                self._ctrl_span = True
+                # In span mode, accumulate zones the cursor passes over
+                if zone is not None and zone.name not in {z.name for z in self._span_zones}:
+                    self._span_zones.append(zone)
+                    self.update()
                 self._highlighted_zone = zone
-                self.update()
+            else:
+                # Normal single-zone mode
+                if zone != self._highlighted_zone:
+                    self._highlighted_zone = zone
+                    self.update()
 
         elif self._snap_active:
             # Mouse button released → commit snap; Shift released → cancel
             should_snap = not lbutton_down
-            if should_snap and self._drag_hwnd and self._highlighted_zone:
-                self._snap_window(self._drag_hwnd, self._highlighted_zone)
+            if should_snap and self._drag_hwnd:
+                if self._ctrl_span and len(self._span_zones) > 1:
+                    self._snap_window_to_span(self._drag_hwnd, self._span_zones)
+                elif self._highlighted_zone:
+                    self._snap_window(self._drag_hwnd, self._highlighted_zone)
             self._exit_snap_mode()
 
     def _enter_snap_mode(self) -> None:
@@ -224,10 +271,41 @@ class ZoneOverlay(QWidget):
     def _exit_snap_mode(self) -> None:
         """Reset snap state and clear highlight."""
         self._snap_active = False
+        self._ctrl_span = False
         self._drag_hwnd = 0
-        if self._highlighted_zone is not None:
-            self._highlighted_zone = None
+        needs_update = self._highlighted_zone is not None or len(self._span_zones) > 0
+        self._highlighted_zone = None
+        self._span_zones = []
+        if needs_update:
             self.update()
+
+    def _snap_to_zone_by_index(self, index: int) -> None:
+        """Snap the foreground window to a zone by its index (0-based)."""
+        zones_by_index = sorted(self._layout.zones, key=lambda z: z.index)
+        if index >= len(zones_by_index):
+            return
+        zone = zones_by_index[index]
+        hwnd = win32gui.GetForegroundWindow()
+        own_hwnd = int(self.winId())
+        if hwnd == own_hwnd:
+            return
+        self._snap_window(hwnd, zone)
+
+    def _snap_window_to_span(self, hwnd: int, zones: list[Zone]) -> None:
+        """Snap a window to the bounding rect of multiple zones."""
+        if not zones:
+            return
+        x1 = min(z.rect.x for z in zones)
+        y1 = min(z.rect.y for z in zones)
+        x2 = max(z.rect.right for z in zones)
+        y2 = max(z.rect.bottom for z in zones)
+        span_name = " + ".join(z.name for z in zones)
+        try:
+            span_rect = Rect(x1, y1, x2 - x1, y2 - y1)
+        except ValueError:
+            return
+        span_zone = Zone(name=span_name, rect=span_rect)
+        self._snap_window(hwnd, span_zone)
 
     def _snap_window(self, hwnd: int, zone: Zone) -> None:
         """Move and resize a window to fill the given zone.
@@ -271,6 +349,12 @@ class ZoneOverlay(QWidget):
 
             if self._on_snap:
                 self._on_snap(title, zone.name, detail)
+
+            # Record for per-app zone memory
+            if self._on_snap_record:
+                exe = get_process_exe(hwnd)
+                if exe:
+                    self._on_snap_record(exe, self._layout.name, zone.name)
 
         except Exception:
             log.exception("Failed to snap window %s to zone '%s'", hwnd, zone.name)

@@ -56,9 +56,7 @@ def find_overlapping_pairs(zones: list[Zone]) -> list[tuple[Zone, Zone]]:
     return pairs
 
 
-def validate_zones_within_bounds(
-    zones: list[Zone], screen: Rect
-) -> list[Zone]:
+def validate_zones_within_bounds(zones: list[Zone], screen: Rect) -> list[Zone]:
     """Return zones that extend outside the screen bounds.
 
     Args:
@@ -71,12 +69,7 @@ def validate_zones_within_bounds(
     out_of_bounds: list[Zone] = []
     for zone in zones:
         r = zone.rect
-        if (
-            r.x < screen.x
-            or r.y < screen.y
-            or r.right > screen.right
-            or r.bottom > screen.bottom
-        ):
+        if r.x < screen.x or r.y < screen.y or r.right > screen.right or r.bottom > screen.bottom:
             out_of_bounds.append(zone)
     return out_of_bounds
 

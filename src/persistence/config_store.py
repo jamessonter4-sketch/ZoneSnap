@@ -93,9 +93,7 @@ def load_config(config_dir: Path = DEFAULT_CONFIG_DIR) -> Config:
     )
 
 
-def save_config(
-    config: Config, config_dir: Path = DEFAULT_CONFIG_DIR
-) -> None:
+def save_config(config: Config, config_dir: Path = DEFAULT_CONFIG_DIR) -> None:
     """Write config to disk as human-readable JSON.
 
     Creates the config directory if it does not exist.

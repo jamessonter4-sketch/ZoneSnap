@@ -32,12 +32,12 @@
 - [x] Bundle as single portable .exe with PyInstaller
 - [x] Manual test pass against acceptance criteria in agent_docs/SPEC.md
 
-## Phase 5: Nice-to-Haves ⬜
-- [ ] Quick-launch recipes (assign apps to zones, launch all with one action)
-- [ ] Per-app zone memory (remember last zone per executable)
-- [ ] Keyboard-driven zone assignment (number keys while overlay active)
-- [ ] Zone spanning across adjacent zones (Ctrl+drop)
-- [ ] Layout-specific hotkeys for instant switching
+## Phase 5: Nice-to-Haves ✅
+- [x] Quick-launch recipes (assign apps to zones, launch all with one action)
+- [x] Per-app zone memory (remember last zone per executable)
+- [x] Keyboard-driven zone assignment (number keys while overlay active)
+- [x] Zone spanning across adjacent zones (Ctrl+drop)
+- [x] Layout-specific hotkeys for instant switching
 
 ---
 
@@ -47,3 +47,4 @@
 - 2026-02-22: Phase 2 complete — overlay, hotkey toggle, Shift+drag snap mode, zone highlighting, window snapping
 - 2026-02-22: Phase 3 complete — system tray icon, zone editor with scaled canvas, settings panel, layout management, all wired via _App controller
 - 2026-02-22: Phase 4 complete — toast notifications, single-instance mutex, resolution detection, PyInstaller build (47MB exe), all acceptance criteria pass
+- 2026-02-22: Phase 5 complete — keyboard zone assignment (1-9), per-app zone memory, layout hotkeys, quick-launch recipes, Ctrl+drop zone spanning, 143 tests

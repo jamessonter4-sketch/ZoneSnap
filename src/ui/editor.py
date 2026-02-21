@@ -29,9 +29,11 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
@@ -513,6 +515,12 @@ class ZoneEditor(QDialog):
         self._btn_cancel = QPushButton("Cancel")
         self._btn_cancel.clicked.connect(self.reject)
 
+        # Layout hotkey input
+        self._hotkey_input = QLineEdit()
+        self._hotkey_input.setPlaceholderText("e.g. Ctrl+Alt+1")
+        self._hotkey_input.setMaximumWidth(150)
+        self._hotkey_input.textChanged.connect(self._on_hotkey_changed)
+
         # Layout
         top_row = QHBoxLayout()
         top_row.addWidget(QLabel("Layout:"))
@@ -521,15 +529,31 @@ class ZoneEditor(QDialog):
         top_row.addWidget(self._btn_rename)
         top_row.addWidget(self._btn_delete_layout)
 
+        hotkey_row = QHBoxLayout()
+        hotkey_row.addWidget(QLabel("Layout hotkey:"))
+        hotkey_row.addWidget(self._hotkey_input)
+        hotkey_row.addStretch()
+
         info_label = QLabel(
             "Draw zones: click & drag  |  Move: drag zone  |  "
             "Resize: drag handles  |  Delete: right-click or Del key"
         )
         info_label.setStyleSheet("color: #888; font-size: 11px;")
 
+        self._btn_set_app = QPushButton("Set App...")
+        self._btn_set_app.clicked.connect(self._set_app_for_zone)
+
+        self._btn_clear_app = QPushButton("Clear App")
+        self._btn_clear_app.clicked.connect(self._clear_app_for_zone)
+
+        self._app_label = QLabel("")
+        self._app_label.setStyleSheet("color: #888; font-size: 11px;")
+
         zone_row = QHBoxLayout()
         zone_row.addWidget(self._btn_rename_zone)
-        zone_row.addStretch()
+        zone_row.addWidget(self._btn_set_app)
+        zone_row.addWidget(self._btn_clear_app)
+        zone_row.addWidget(self._app_label, stretch=1)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
@@ -538,6 +562,7 @@ class ZoneEditor(QDialog):
 
         main_layout = QVBoxLayout(self)
         main_layout.addLayout(top_row)
+        main_layout.addLayout(hotkey_row)
         main_layout.addWidget(self._canvas)
         main_layout.addWidget(info_label)
         main_layout.addLayout(zone_row)
@@ -557,6 +582,8 @@ class ZoneEditor(QDialog):
             "padding: 4px; }"
             "QComboBox QAbstractItemView { background: #2a2a3e; color: #c8c8dc; "
             "selection-background-color: #4a4a6e; }"
+            "QLineEdit { background: #2a2a3e; color: #c8c8dc; border: 1px solid #555; "
+            "padding: 4px; }"
         )
 
     # -- Layout management ----------------------------------------------------
@@ -591,6 +618,9 @@ class ZoneEditor(QDialog):
             self._canvas.selected_index = -1
             self._canvas._update_overlaps()
             self._canvas.update()
+            self._hotkey_input.blockSignals(True)
+            self._hotkey_input.setText(layout.hotkey)
+            self._hotkey_input.blockSignals(False)
 
     def _save_canvas_to_layout(self) -> None:
         """Save the canvas zones back to the current layout."""
@@ -603,6 +633,8 @@ class ZoneEditor(QDialog):
             self._layouts[idx] = Layout(
                 name=self._layouts[idx].name,
                 zones=zones,
+                hotkey=self._hotkey_input.text().strip(),
+                recipes=self._layouts[idx].recipes,
             )
 
     def _on_layout_changed(self, index: int) -> None:
@@ -644,7 +676,9 @@ class ZoneEditor(QDialog):
         if name != old_name and any(lay.name == name for lay in self._layouts):
             QMessageBox.warning(self, "Duplicate Name", f"Layout '{name}' already exists.")
             return
-        self._layouts[idx] = Layout(name=name, zones=self._layouts[idx].zones)
+        self._layouts[idx] = Layout(
+            name=name, zones=self._layouts[idx].zones, hotkey=self._layouts[idx].hotkey
+        )
         if self._active_name == old_name:
             self._active_name = name
         self._populate_combo()
@@ -693,6 +727,43 @@ class ZoneEditor(QDialog):
             )
             self._canvas.update()
 
+    def _set_app_for_zone(self) -> None:
+        """Assign an executable to the selected zone for quick-launch recipe."""
+        idx = self._canvas.selected_index
+        if idx < 0 or idx >= len(self._canvas.zones):
+            QMessageBox.information(self, "No Selection", "Select a zone first.")
+            return
+        zone = self._canvas.zones[idx]
+        path, _ = QFileDialog.getOpenFileName(
+            self, f"Select app for '{zone.name}'", "", "Executables (*.exe);;All Files (*)"
+        )
+        if path:
+            lay_idx = self._layout_combo.currentIndex()
+            if 0 <= lay_idx < len(self._layouts):
+                self._layouts[lay_idx].recipes[zone.name] = path
+                self._app_label.setText(f"App: {path}")
+
+    def _clear_app_for_zone(self) -> None:
+        """Remove the recipe assignment for the selected zone."""
+        idx = self._canvas.selected_index
+        if idx < 0 or idx >= len(self._canvas.zones):
+            return
+        zone = self._canvas.zones[idx]
+        lay_idx = self._layout_combo.currentIndex()
+        if 0 <= lay_idx < len(self._layouts):
+            self._layouts[lay_idx].recipes.pop(zone.name, None)
+            self._app_label.setText("")
+
+    def _on_hotkey_changed(self, _text: str) -> None:
+        """Update the hotkey in the current layout when text changes."""
+        idx = self._layout_combo.currentIndex()
+        if 0 <= idx < len(self._layouts):
+            self._layouts[idx] = Layout(
+                name=self._layouts[idx].name,
+                zones=self._layouts[idx].zones,
+                hotkey=self._hotkey_input.text().strip(),
+            )
+
     def _save_and_close(self) -> None:
         """Save all layouts and close the editor."""
         self._save_canvas_to_layout()
@@ -737,4 +808,6 @@ def _deep_copy_layout(layout: Layout) -> Layout:
             Zone(z.name, Rect(z.rect.x, z.rect.y, z.rect.width, z.rect.height), z.index)
             for z in layout.zones
         ],
+        hotkey=layout.hotkey,
+        recipes=dict(layout.recipes),
     )

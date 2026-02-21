@@ -56,6 +56,7 @@ class SystemTray:
         on_open_editor: Callable[[], None],
         on_open_settings: Callable[[], None],
         on_switch_layout: Callable[[str], None],
+        on_launch_recipe: Callable[[], None],
         on_quit: Callable[[], None],
     ) -> None:
         """Initialise the system tray icon.
@@ -66,6 +67,7 @@ class SystemTray:
             on_open_editor: Callback when user clicks open editor.
             on_open_settings: Callback when user clicks open settings.
             on_switch_layout: Callback with layout name when user switches.
+            on_launch_recipe: Callback when user clicks launch recipe.
             on_quit: Callback when user clicks quit.
         """
         self._on_toggle_overlay = on_toggle_overlay
@@ -84,6 +86,11 @@ class SystemTray:
 
         self._menu.addSeparator()
         self._menu.addMenu(self._layouts_menu)
+        self._menu.addSeparator()
+
+        launch_recipe_action = self._menu.addAction("Launch Recipe")
+        launch_recipe_action.triggered.connect(on_launch_recipe)
+
         self._menu.addSeparator()
 
         editor_action = self._menu.addAction("Zone Editor...")

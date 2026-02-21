@@ -32,9 +32,7 @@ class TestGetWindowRect:
 class TestGetExtendedFrameBounds:
     @patch("src.platform.window_manager.get_window_rect")
     @patch("src.platform.window_manager._dwmapi")
-    def test_falls_back_on_dwm_failure(
-        self, mock_dwm: MagicMock, mock_get_rect: MagicMock
-    ) -> None:
+    def test_falls_back_on_dwm_failure(self, mock_dwm: MagicMock, mock_get_rect: MagicMock) -> None:
         mock_dwm.DwmGetWindowAttribute.return_value = -1  # failure HRESULT
         mock_get_rect.return_value = Rect(100, 100, 400, 400)
         rect = get_extended_frame_bounds(12345)
@@ -96,8 +94,8 @@ class TestMoveWindow:
         pos_args = call_args[0]
         # hwnd, HWND_TOP, x, y, w, h, flags
         set_x, set_y, set_w, set_h = pos_args[2], pos_args[3], pos_args[4], pos_args[5]
-        assert set_x == 0 - 7   # target.x - border_left
-        assert set_y == 0       # target.y - border_top (0)
+        assert set_x == 0 - 7  # target.x - border_left
+        assert set_y == 0  # target.y - border_top (0)
         assert set_w == 2560 + 7 + 7  # target.width + border_left + border_right
         assert set_h == 1392 + 0 + 7  # target.height + border_top + border_bottom
 
@@ -117,28 +115,18 @@ class TestIsFullscreen:
         assert is_fullscreen(12345) is True
 
     @patch("src.platform.window_manager.win32gui")
-    def test_captioned_window_is_not_fullscreen(
-        self, mock_gui: MagicMock
-    ) -> None:
-        mock_gui.GetWindowLong.return_value = (
-            win32con.WS_POPUP | win32con.WS_CAPTION
-        )
+    def test_captioned_window_is_not_fullscreen(self, mock_gui: MagicMock) -> None:
+        mock_gui.GetWindowLong.return_value = win32con.WS_POPUP | win32con.WS_CAPTION
         assert is_fullscreen(12345) is False
 
     @patch("src.platform.window_manager.win32gui")
-    def test_normal_window_is_not_fullscreen(
-        self, mock_gui: MagicMock
-    ) -> None:
-        mock_gui.GetWindowLong.return_value = (
-            win32con.WS_OVERLAPPEDWINDOW
-        )
+    def test_normal_window_is_not_fullscreen(self, mock_gui: MagicMock) -> None:
+        mock_gui.GetWindowLong.return_value = win32con.WS_OVERLAPPEDWINDOW
         assert is_fullscreen(12345) is False
 
     @patch("src.platform.window_manager.win32api")
     @patch("src.platform.window_manager.win32gui")
-    def test_popup_not_covering_screen(
-        self, mock_gui: MagicMock, mock_api: MagicMock
-    ) -> None:
+    def test_popup_not_covering_screen(self, mock_gui: MagicMock, mock_api: MagicMock) -> None:
         mock_gui.GetWindowLong.return_value = win32con.WS_POPUP
         mock_gui.GetWindowRect.return_value = (100, 100, 800, 600)
         mock_api.GetSystemMetrics.side_effect = lambda m: {
