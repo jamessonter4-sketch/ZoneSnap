@@ -36,6 +36,12 @@ def _int_field(data: dict[str, Any], key: str, default: int) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else default
 
 
+def _bool_field(data: dict[str, Any], key: str, default: bool) -> bool:
+    """Extract a bool field from *data*, falling back to *default*."""
+    value = data.get(key, default)
+    return value if isinstance(value, bool) else default
+
+
 def get_config_path(config_dir: Path = DEFAULT_CONFIG_DIR) -> Path:
     """Return the full path to config.json, creating the directory if needed.
 
@@ -90,6 +96,7 @@ def load_config(config_dir: Path = DEFAULT_CONFIG_DIR) -> Config:
         gap_px=_int_field(data, "gap_px", defaults.gap_px),
         active_layout=_str_field(data, "active_layout", defaults.active_layout),
         snap_modifier=_str_field(data, "snap_modifier", defaults.snap_modifier),
+        show_welcome=_bool_field(data, "show_welcome", defaults.show_welcome),
     )
 
 

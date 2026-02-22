@@ -117,3 +117,4 @@ class Config:
     gap_px: int = 0
     active_layout: str = "Default"
     snap_modifier: str = "Shift"
+    show_welcome: bool = True

@@ -33,25 +33,34 @@ import subprocess
 import time
 from collections.abc import Callable
 
-from PySide6.QtCore import QAbstractNativeEventFilter
+from PySide6.QtCore import QAbstractNativeEventFilter, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from src.core.geometry import hit_test
 from src.core.models import Config, Layout, Zone
 from src.persistence.app_zone_store import AppZoneMemory
 from src.persistence.config_store import load_config, save_config
 from src.persistence.layout_store import load_layouts, save_layouts
 from src.platform.hotkeys import (
     HOTKEY_OVERLAY_TOGGLE,
+    HOTKEY_ZONE_NEXT,
+    HOTKEY_ZONE_PREV,
     parse_hotkey_string,
     register_hotkey,
     unregister_hotkey,
 )
 from src.platform.system_info import get_work_area
-from src.platform.window_manager import enumerate_windows, get_process_exe, move_window
+from src.platform.window_manager import (
+    enumerate_windows,
+    get_extended_frame_bounds,
+    get_process_exe,
+    move_window,
+)
 from src.ui.editor import ZoneEditor
 from src.ui.overlay import ZoneOverlay
 from src.ui.settings import SettingsPanel
 from src.ui.tray import SystemTray
+from src.ui.welcome import WelcomeDialog
 
 log = logging.getLogger(__name__)
 
@@ -83,10 +92,12 @@ class _HotkeyFilter(QAbstractNativeEventFilter):
         self,
         overlay: ZoneOverlay,
         on_layout_hotkey: Callable[[int], None] | None = None,
+        on_zone_cycle: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__()
         self._overlay = overlay
         self._on_layout_hotkey = on_layout_hotkey
+        self._on_zone_cycle = on_zone_cycle
 
     def nativeEventFilter(  # noqa: N802
         self, event_type: bytes | bytearray, message: object
@@ -97,6 +108,12 @@ class _HotkeyFilter(QAbstractNativeEventFilter):
                 if msg.message == _WM_HOTKEY:
                     if msg.wParam == HOTKEY_OVERLAY_TOGGLE:
                         self._overlay.toggle()
+                        return (True, 0)
+                    if msg.wParam == HOTKEY_ZONE_PREV and self._on_zone_cycle is not None:
+                        self._on_zone_cycle(-1)
+                        return (True, 0)
+                    if msg.wParam == HOTKEY_ZONE_NEXT and self._on_zone_cycle is not None:
+                        self._on_zone_cycle(1)
                         return (True, 0)
                     if msg.wParam >= _HOTKEY_LAYOUT_BASE and self._on_layout_hotkey is not None:
                         self._on_layout_hotkey(msg.wParam - _HOTKEY_LAYOUT_BASE)
@@ -129,15 +146,21 @@ class _App:
             on_open_settings=self._open_settings,
             on_switch_layout=self._switch_layout,
             on_launch_recipe=self._launch_recipe,
+            on_open_help=self._open_help,
             on_quit=self._quit,
         )
         self._update_tray_layouts()
 
         # Hotkey
         self._register_hotkey(self._config.hotkey)
+        self._register_zone_cycle_hotkeys()
 
         # Native event filter
-        self._hotkey_filter = _HotkeyFilter(self._overlay, on_layout_hotkey=self._on_layout_hotkey)
+        self._hotkey_filter = _HotkeyFilter(
+            self._overlay,
+            on_layout_hotkey=self._on_layout_hotkey,
+            on_zone_cycle=self._cycle_zone,
+        )
         qt_app.installNativeEventFilter(self._hotkey_filter)
 
         # Register layout-specific hotkeys
@@ -147,6 +170,10 @@ class _App:
         screen = qt_app.primaryScreen()
         if screen:
             screen.geometryChanged.connect(self._on_resolution_changed)
+
+        # Show welcome dialog on first launch
+        if self._config.show_welcome:
+            QTimer.singleShot(0, self._open_help)
 
         log.info("ZoneSnap started — press %s to toggle overlay", self._config.hotkey)
 
@@ -195,6 +222,49 @@ class _App:
         """Handle a layout-specific hotkey press."""
         if 0 <= layout_index < len(self._layouts):
             self._switch_layout(self._layouts[layout_index].name)
+
+    def _register_zone_cycle_hotkeys(self) -> None:
+        """Register Ctrl+Alt+Left and Ctrl+Alt+Right for zone cycling."""
+        mods_left, vk_left = parse_hotkey_string("Ctrl+Alt+Left")
+        mods_right, vk_right = parse_hotkey_string("Ctrl+Alt+Right")
+        register_hotkey(0, HOTKEY_ZONE_PREV, mods_left, vk_left)
+        register_hotkey(0, HOTKEY_ZONE_NEXT, mods_right, vk_right)
+
+    def _cycle_zone(self, direction: int) -> None:
+        """Cycle the focused window to the next (+1) or previous (-1) zone."""
+        import win32gui
+
+        hwnd = win32gui.GetForegroundWindow()
+        overlay_hwnd = int(self._overlay.winId())
+        if hwnd == overlay_hwnd or hwnd == 0:
+            return
+
+        zones = sorted(self._active_layout.zones, key=lambda z: z.index)
+        if not zones:
+            return
+
+        # Determine which zone the window is currently in
+        try:
+            bounds = get_extended_frame_bounds(hwnd)
+            cx = bounds.x + bounds.width // 2
+            cy = bounds.y + bounds.height // 2
+            current = hit_test(cx, cy, zones)
+        except Exception:
+            current = None
+
+        if current is None:
+            target = zones[0] if direction > 0 else zones[-1]
+        else:
+            current_idx = next((i for i, z in enumerate(zones) if z.name == current.name), 0)
+            target = zones[(current_idx + direction) % len(zones)]
+
+        try:
+            title = win32gui.GetWindowText(hwnd) or "Window"
+            move_window(hwnd, target.rect)
+            self._tray.show_message("ZoneSnap", f"'{title}' → {target.name}")
+            log.info("Cycled '%s' to zone '%s'", title, target.name)
+        except Exception:
+            log.exception("Failed to cycle window to zone '%s'", target.name)
 
     # -- Actions --------------------------------------------------------------
 
@@ -305,6 +375,19 @@ class _App:
         self._register_layout_hotkeys()
         log.info("Layouts saved from editor")
 
+    def _open_help(self) -> None:
+        """Open the welcome / help dialog."""
+        dialog = WelcomeDialog(
+            show_on_startup=self._config.show_welcome,
+            on_toggle_changed=self._on_welcome_toggle,
+        )
+        dialog.exec()
+
+    def _on_welcome_toggle(self, checked: bool) -> None:
+        """Persist the show-on-startup preference."""
+        self._config.show_welcome = checked
+        save_config(self._config)
+
     def _open_settings(self) -> None:
         """Open the settings dialog."""
         panel = SettingsPanel(
@@ -340,12 +423,16 @@ class _App:
     def _quit(self) -> None:
         """Quit the application."""
         unregister_hotkey(0, HOTKEY_OVERLAY_TOGGLE)
+        unregister_hotkey(0, HOTKEY_ZONE_PREV)
+        unregister_hotkey(0, HOTKEY_ZONE_NEXT)
         self._unregister_layout_hotkeys()
         self._qt_app.quit()
 
     def cleanup(self) -> None:
         """Cleanup on exit."""
         unregister_hotkey(0, HOTKEY_OVERLAY_TOGGLE)
+        unregister_hotkey(0, HOTKEY_ZONE_PREV)
+        unregister_hotkey(0, HOTKEY_ZONE_NEXT)
         self._unregister_layout_hotkeys()
 
 

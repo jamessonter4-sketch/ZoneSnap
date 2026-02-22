@@ -57,6 +57,7 @@ class SystemTray:
         on_open_settings: Callable[[], None],
         on_switch_layout: Callable[[str], None],
         on_launch_recipe: Callable[[], None],
+        on_open_help: Callable[[], None],
         on_quit: Callable[[], None],
     ) -> None:
         """Initialise the system tray icon.
@@ -68,6 +69,7 @@ class SystemTray:
             on_open_settings: Callback when user clicks open settings.
             on_switch_layout: Callback with layout name when user switches.
             on_launch_recipe: Callback when user clicks launch recipe.
+            on_open_help: Callback when user clicks help.
             on_quit: Callback when user clicks quit.
         """
         self._on_toggle_overlay = on_toggle_overlay
@@ -98,6 +100,9 @@ class SystemTray:
 
         settings_action = self._menu.addAction("Settings...")
         settings_action.triggered.connect(on_open_settings)
+
+        help_action = self._menu.addAction("Help...")
+        help_action.triggered.connect(on_open_help)
 
         self._menu.addSeparator()
 

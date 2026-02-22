@@ -18,6 +18,8 @@ log = logging.getLogger(__name__)
 
 # Hotkey ID constants
 HOTKEY_OVERLAY_TOGGLE: int = 1
+HOTKEY_ZONE_PREV: int = 2
+HOTKEY_ZONE_NEXT: int = 3
 
 # Modifier name → Win32 MOD_ flag
 _MOD_MAP: dict[str, int] = {

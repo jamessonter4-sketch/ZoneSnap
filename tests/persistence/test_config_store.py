@@ -123,3 +123,34 @@ class TestSaveConfig:
         raw = (tmp_path / CONFIG_FILENAME).read_text(encoding="utf-8")
         assert "\n" in raw  # indented, not single-line
         assert raw.endswith("\n")  # trailing newline
+
+
+class TestShowWelcome:
+    def test_default_is_true(self, tmp_path: Path) -> None:
+        config = load_config(tmp_path)
+        assert config.show_welcome is True
+
+    def test_roundtrip_false(self, tmp_path: Path) -> None:
+        config = Config(show_welcome=False)
+        save_config(config, tmp_path)
+        loaded = load_config(tmp_path)
+        assert loaded.show_welcome is False
+
+    def test_roundtrip_true(self, tmp_path: Path) -> None:
+        config = Config(show_welcome=True)
+        save_config(config, tmp_path)
+        loaded = load_config(tmp_path)
+        assert loaded.show_welcome is True
+
+    def test_missing_field_defaults_true(self, tmp_path: Path) -> None:
+        """Backwards-compatible: old config without show_welcome gets True."""
+        data = {"hotkey": "Ctrl+Alt+Z", "gap_px": 0}
+        (tmp_path / CONFIG_FILENAME).write_text(json.dumps(data), encoding="utf-8")
+        config = load_config(tmp_path)
+        assert config.show_welcome is True
+
+    def test_wrong_type_uses_default(self, tmp_path: Path) -> None:
+        data = {"show_welcome": "yes"}
+        (tmp_path / CONFIG_FILENAME).write_text(json.dumps(data), encoding="utf-8")
+        config = load_config(tmp_path)
+        assert config.show_welcome is True
